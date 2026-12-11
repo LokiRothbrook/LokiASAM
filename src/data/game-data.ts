@@ -74,14 +74,17 @@ export function getSaveFolder(map: Pick<ArkMap, "mapPath" | "saveFolder">): stri
 }
 
 /**
- * All ASA maps. To add a new map, append an entry here — no other file needs editing.
+ * All ASA maps. To add a new map, append an entry here and add the matching
+ * id → path arm to `map_id_to_path` in src-tauri/src/commands/backup_manager.rs
+ * (unknown ids fall back to The Island there, so backups would target the wrong map).
  * Maps marked `released: false` are shown in the UI as "Coming Soon" and cannot be
  * selected during server creation.
  *
  * Official map release status as of 2026:
  *   Released: The Island, Scorched Earth, Aberration, The Center, Extinction,
- *             Astraeos, Ragnarok, Valguero, Lost Colony, Genesis Part 1
- *   Upcoming: Dragontopia (December), Genesis Part 2, Lost Island, Fjordur, Crystal Isles
+ *             Astraeos, Ragnarok, Valguero, Lost Colony, Genesis Part 1,
+ *             Dragontopia
+ *   Upcoming: Genesis Part 2, Lost Island, Fjordur, Crystal Isles
  */
 export const ARK_MAPS: ArkMap[] = [
   // ── Official / Base Game ──────────────────────────────────────────────────
@@ -183,7 +186,6 @@ export const ARK_MAPS: ArkMap[] = [
     released: true,
     isMod: false,
   },
-  // ── Official / Announced but Not Yet Released ─────────────────────────────
   {
     id: "dragontopia",
     displayName: "Dragontopia",
@@ -191,9 +193,10 @@ export const ARK_MAPS: ArkMap[] = [
     isOfficial: true,
     dlcRequired: true,
     dlcName: "Dragontopia",
-    released: false,
+    released: true,
     isMod: false,
   },
+  // ── Official / Announced but Not Yet Released ─────────────────────────────
   {
     id: "genesis2",
     displayName: "Genesis: Part 2",

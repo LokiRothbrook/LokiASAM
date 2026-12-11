@@ -46,6 +46,7 @@ fn map_id_to_path(conn: &Connection, map_id: &str) -> String {
         "astraeos"    => "Astraeos_WP",
         "lostcolony"  => "LostColony_WP",
         "genesis1"    => "Genesis_WP",
+        "dragontopia" => "Dragontopia_WP",
         "genesis2"    => "Gen2_WP",
         "lostisland"  => "LostIsland_WP",
         "fjordur"     => "Fjordur_WP",
