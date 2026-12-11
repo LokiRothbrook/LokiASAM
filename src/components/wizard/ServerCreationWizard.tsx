@@ -18,7 +18,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 import {
   Server, Network, GitBranch, Clock, Package,
   Download, ArrowRight, ArrowLeft, Loader2, AlertCircle,
@@ -49,10 +49,11 @@ import {
   createSchedule, updateScheduleConfig, getClusters, isServerNameTaken, updateServerStatus,
   addServerMod, getServers, getServerMods,
   updateBackupBroadcastMessage, setServerActiveEvent, updateServerRestartSettings, setServerAutoStart, setServerHideWindow,
-  type ClusterRow, type ServerRow,
+  type ClusterRow, type ServerRow, type BackupTierSettings, DEFAULT_BACKUP_TIERS,
 } from "@/lib/db";
 import { getNextCronDate } from "@/components/shared/CronBuilder";
 import { createCluster } from "@/lib/cluster-utils";
+import { BackupTiersEditor } from "@/components/shared/BackupTiersEditor";
 import { loadEffectiveConfig } from "@/lib/server-config";
 import { copyServerAutomation } from "@/lib/clone-utils";
 import { copyableMods } from "@/lib/maps";
@@ -853,7 +854,7 @@ function GameModeStep({ data, onChange }: { data: WizardData; onChange: (patch: 
       const { patch } = await loadCopySource(serverId, data, allMaps);
       onChange(patch);
     } catch (e) {
-      toast.error(`Copy from server failed: ${e}`);
+      notify.error(`Copy from server failed: ${e}`);
     } finally {
       setLoadingCopy(false);
     }
@@ -1984,6 +1985,7 @@ function ClusterStep({ data, onChange }: { data: WizardData; onChange: (patch: P
   const [clusters, setClusters] = useState<ClusterRow[]>([]);
   const [joinCluster, setJoinCluster] = useState(!!data.clusterId);
   const [newClusterName, setNewClusterName] = useState("");
+  const [newClusterBackups, setNewClusterBackups] = useState<BackupTierSettings>(DEFAULT_BACKUP_TIERS);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => { getClusters().then(setClusters).catch(() => {}); }, []);
@@ -2000,12 +2002,12 @@ function ClusterStep({ data, onChange }: { data: WizardData; onChange: (patch: P
     if (!name) return;
     setCreating(true);
     try {
-      const id = await createCluster(name);
+      const id = await createCluster(name, null, newClusterBackups);
       setClusters(await getClusters());
       setNewClusterName("");
       handleSelectCluster(id);
     } catch (e) {
-      toast.error(`Failed to create cluster: ${e}`);
+      notify.error(`Failed to create cluster: ${e}`);
     } finally {
       setCreating(false);
     }
@@ -2069,6 +2071,14 @@ function ClusterStep({ data, onChange }: { data: WizardData; onChange: (patch: P
                 {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Create"}
               </Button>
             </div>
+            {newClusterName.trim() && (
+              <div className="space-y-1.5 pt-1">
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                  Cluster backups — players&apos; uploaded characters, dinos and items (changeable later on the cluster&apos;s page):
+                </p>
+                <BackupTiersEditor value={newClusterBackups} onChange={setNewClusterBackups} compact />
+              </div>
+            )}
           </div>
 
           {data.clusterId && (
@@ -3237,13 +3247,13 @@ function InstallStep({
         if (data.copyFromServerId && data.copySaveData) {
           const source = (await getServers()).find((s) => s.id === data.copyFromServerId);
           if (source && source.status !== "stopped") {
-            toast.warning(`Save data not copied — ${source.name} is running. Stop it, then use Maintenance → Import Saves.`);
+            notify.warning(`Save data not copied — ${source.name} is running. Stop it, then use Maintenance → Import Saves.`, { server: { id: serverId, name: data.name } });
           } else if (source) {
             const mapDef = findMapById(data.mapId);
             const saveFolder = mapDef ? getSaveFolder(mapDef) : mapPath;
             await tauriCmd.importServerSaves(source.id, serverId, baseDirRef.current, saveFolder)
-              .then(() => toast.success(`Save data copied from ${source.name}.`))
-              .catch((e) => toast.warning(`Save data copy failed: ${e}`));
+              .then(() => notify.success(`Save data copied from ${source.name}.`, { server: { id: serverId, name: data.name } }))
+              .catch((e) => notify.warning("Save data copy failed", { description: e, server: { id: serverId, name: data.name } }));
           }
         }
       }
@@ -3426,7 +3436,7 @@ export function ServerCreationWizard({ onClose, cloneFromServerId }: ServerCreat
       });
       setNameValid(true);
     } catch (e) {
-      toast.error(`Couldn't load the server to clone: ${e}`);
+      notify.error(`Couldn't load the server to clone: ${e}`);
     } finally {
       setCloneLoading(false);
     }

@@ -74,14 +74,17 @@ export function getSaveFolder(map: Pick<ArkMap, "mapPath" | "saveFolder">): stri
 }
 
 /**
- * All ASA maps. To add a new map, append an entry here — no other file needs editing.
+ * All ASA maps. To add a new map, append an entry here and add the matching
+ * id → path arm to `map_id_to_path` in src-tauri/src/commands/backup_manager.rs
+ * (unknown ids fall back to The Island there, so backups would target the wrong map).
  * Maps marked `released: false` are shown in the UI as "Coming Soon" and cannot be
  * selected during server creation.
  *
  * Official map release status as of 2026:
  *   Released: The Island, Scorched Earth, Aberration, The Center, Extinction,
- *             Astraeos, Ragnarok, Valguero, Lost Colony, Genesis Part 1
- *   Upcoming: Dragontopia (December), Genesis Part 2, Lost Island, Fjordur, Crystal Isles
+ *             Astraeos, Ragnarok, Valguero, Lost Colony, Genesis Part 1,
+ *             Dragontopia
+ *   Upcoming: Genesis Part 2, Lost Island, Fjordur, Crystal Isles
  */
 export const ARK_MAPS: ArkMap[] = [
   // ── Official / Base Game ──────────────────────────────────────────────────
@@ -183,7 +186,6 @@ export const ARK_MAPS: ArkMap[] = [
     released: true,
     isMod: false,
   },
-  // ── Official / Announced but Not Yet Released ─────────────────────────────
   {
     id: "dragontopia",
     displayName: "Dragontopia",
@@ -191,9 +193,10 @@ export const ARK_MAPS: ArkMap[] = [
     isOfficial: true,
     dlcRequired: true,
     dlcName: "Dragontopia",
-    released: false,
+    released: true,
     isMod: false,
   },
+  // ── Official / Announced but Not Yet Released ─────────────────────────────
   {
     id: "genesis2",
     displayName: "Genesis: Part 2",
@@ -1648,10 +1651,19 @@ export const NOTIFICATION_EVENTS = {
   UPDATE_AVAILABLE: "update_available",
   UPDATE_STARTED: "update_started",
   UPDATE_FAILED: "update_failed",
+  UPDATE_CHECK_FAILED: "update_check_failed",
   BACKUP_COMPLETED: "backup_completed",
   BACKUP_FAILED: "backup_failed",
   SERVER_INSTALL_COMPLETE: "server_install_complete",
   SERVER_INSTALL_FAILED: "server_install_failed",
+  // App-level categories — every toast the app shows maps to one of these
+  // (via notify() in src/lib/notify.ts) so it's logged and configurable.
+  RCON_ERROR: "rcon_error",
+  SERVER_ACTION_FAILED: "server_action_failed",
+  APP_ERROR: "app_error",
+  APP_WARNING: "app_warning",
+  ACTION_COMPLETED: "action_completed",
+  INPUT_PROBLEM: "input_problem",
 } as const;
 
 export type NotificationEventType =
@@ -1668,11 +1680,53 @@ export const NOTIFICATION_EVENT_LABELS: Record<NotificationEventType, string> = 
   update_available:        "Update Available",
   update_started:          "Update Started",
   update_failed:           "Update Failed",
+  update_check_failed:     "Update Check Failed (App / Proton-GE)",
   backup_completed:        "Backup Completed",
-  backup_failed:           "Backup Failed",
+  backup_failed:           "Backup / Restore Failed",
   server_install_complete: "Server Install Complete",
   server_install_failed:   "Server Install Failed",
+  rcon_error:              "RCON Error",
+  server_action_failed:    "Server Action Failed (Start/Stop/Restart/Verify…)",
+  app_error:               "Other Errors (Save, Load, Install…)",
+  app_warning:             "Warnings",
+  action_completed:        "Confirmations & Info",
+  input_problem:           "Missing / Invalid Input",
 };
+
+/**
+ * Events that default to OFF for the bell, Discord and SMTP: routine
+ * confirmations and form-input hints. They still toast and are still archived
+ * on the Notifications page; ticking them in the matrix turns them on.
+ */
+export const QUIET_NOTIFICATION_EVENTS: readonly NotificationEventType[] = [
+  "action_completed",
+  "input_problem",
+];
+
+/** App-level categories added in migration 029 — off for Discord/SMTP by default. */
+export const APP_NOTIFICATION_EVENTS: readonly NotificationEventType[] = [
+  "rcon_error",
+  "server_action_failed",
+  "app_error",
+  "app_warning",
+  "action_completed",
+  "input_problem",
+];
+
+/**
+ * Events ticked for a channel row that doesn't exist yet: every event for the
+ * toast, all but the quiet ones for the bell, nothing for desktop, and the
+ * server/backup/update events (not the app-level categories) for Discord/SMTP.
+ */
+export function defaultChannelEvents(channel: string): NotificationEventType[] {
+  const all = Object.values(NOTIFICATION_EVENTS) as NotificationEventType[];
+  switch (channel) {
+    case "in_app":  return all;
+    case "bell":    return all.filter((e) => !QUIET_NOTIFICATION_EVENTS.includes(e));
+    case "desktop": return [];
+    default:        return all.filter((e) => !APP_NOTIFICATION_EVENTS.includes(e));
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Server Status

@@ -34,8 +34,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { tauriCmd, type ServerConfigJson } from "@/lib/tauri-commands";
-import { type IniSections, mergeIniSections, carryOverIdentity, isIdentityKey } from "@/lib/ini-utils";
+import { type IniSections, mergeIniSections, carryOverIdentity, isIdentityKey, parseIniText, iniToText, getIni, setIni, GAME_SESSION_SECTION } from "@/lib/ini-utils";
 import { ServerIdentityCard } from "@/components/server/ServerIdentityCard";
+import { ServerClusterCard } from "@/components/server/ServerClusterCard";
 import { ConfigHistoryDialog } from "@/components/server/ConfigHistoryDialog";
 import { AccessListsCard } from "@/components/server/AccessListsCard";
 import { HiddenWindowCard } from "@/components/server/HiddenWindowCard";
@@ -52,7 +53,7 @@ import {
 } from "@/data/game-data";
 import { useAllMaps } from "@/hooks/useAllMaps";
 import { updateServerShutdownSettings, updateServerRestartSettings, updateServerUpdateSettings, getAppSetting, setServerActiveEvent, getServers, updateServerMemoryLimit, updateServerMap, addServerMod, removeServerMod, setModMapLock, type ServerRow } from "@/lib/db";
-import { toast } from "sonner";
+import { notify, serverNotify } from "@/lib/notify";
 import { NumberField } from "@/components/shared/NumberField";
 import { OptionSelect } from "@/components/shared/OptionSelect";
 import { open as openFilePicker } from "@tauri-apps/plugin-dialog";
@@ -87,32 +88,6 @@ function setIniValue(
   src[iniSection] = { ...(src[iniSection] ?? {}), [key]: value };
   if (section === "gus") return { ...config, gameUserSettings: src };
   return { ...config, gameIni: src };
-}
-
-function configToRawText(obj: Record<string, Record<string, string>>): string {
-  return Object.entries(obj)
-    .map(([section, kvs]) => {
-      const lines = Object.entries(kvs).map(([k, v]) => `${k}=${v}`);
-      return `[${section}]\n${lines.join("\n")}`;
-    })
-    .join("\n\n");
-}
-
-function rawTextToSections(text: string): Record<string, Record<string, string>> {
-  const result: Record<string, Record<string, string>> = {};
-  let current = "";
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line || line.startsWith(";") || line.startsWith("#")) continue;
-    if (line.startsWith("[") && line.endsWith("]")) {
-      current = line.slice(1, -1);
-      result[current] = result[current] ?? {};
-    } else if (current && line.includes("=")) {
-      const eq = line.indexOf("=");
-      result[current][line.slice(0, eq).trim()] = line.slice(eq + 1);
-    }
-  }
-  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -376,7 +351,7 @@ function PasteIniModal({
   const [gameText, setGameText] = useState("");
 
   const handleApply = () => {
-    onApply(rawTextToSections(gusText), rawTextToSections(gameText));
+    onApply(parseIniText(gusText), parseIniText(gameText));
     onClose();
   };
 
@@ -944,7 +919,7 @@ function ActiveEventCard({ server }: { server: ServerRow }) {
       await setServerActiveEvent(server.id, newId);
       queryClient.invalidateQueries({ queryKey: ["servers"] });
     } catch (e) {
-      toast.error(`Failed to save event: ${e}`);
+      notify.error("Failed to save event", { description: e, server });
     } finally {
       setSaving(false);
     }
@@ -1074,8 +1049,9 @@ function MotdCard({
 function WarningSettingsCard({
   sectionId, title, description, warnLabel, messageLabel, messagePlaceholder,
   cancelMessagePlaceholder, initialWarnPlayers, initialWarnMinutes, initialMessage,
-  initialCancelMessage, errorLabel, onSave,
+  initialCancelMessage, errorLabel, onSave, server,
 }: {
+  server: ServerRow;
   sectionId?: string;
   title: string;
   description: string;
@@ -1104,7 +1080,7 @@ function WarningSettingsCard({
       await onSave({ warnPlayers, warnMinutes, message, cancelMessage });
       triggerSaved();
     } catch (e) {
-      toast.error(`Failed to save ${errorLabel}: ${e}`);
+      notify.error(`Failed to save ${errorLabel}`, { description: e, server });
     } finally {
       setSaving(false);
     }
@@ -1190,6 +1166,7 @@ function ShutdownSettingsCard({ server }: { server: ServerRow }) {
   const queryClient = useQueryClient();
   return (
     <WarningSettingsCard
+      server={server}
       title="Shutdown Warning"
       description="Used by the manual Stop button. There is no scheduled/automated shutdown."
       warnLabel="Warn online players before shutdown"
@@ -1211,6 +1188,7 @@ function RestartSettingsCard({ server }: { server: ServerRow }) {
   const queryClient = useQueryClient();
   return (
     <WarningSettingsCard
+      server={server}
       sectionId="restart-warning-section"
       title="Restart Warning"
       description="Shared by the manual Restart button and scheduled Auto-Restart (Automation tab) — one warning message either way."
@@ -1235,6 +1213,7 @@ function UpdateSettingsCard({ server }: { server: ServerRow }) {
   const queryClient = useQueryClient();
   return (
     <WarningSettingsCard
+      server={server}
       sectionId="update-warning-section"
       title="Update Warning"
       description="Shared by the manual Apply Update button and Auto-Update (Automation tab) — one warning message either way."
@@ -1300,8 +1279,8 @@ function AdvancedConfigTab({
     try {
       const n = parseFloat(memLimit);
       await updateServerMemoryLimit(server.id, isNaN(n) || n <= 0 ? null : n);
-      toast.success("Memory limit saved");
-    } catch (e) { toast.error(`Failed: ${e}`); }
+      notify.success("Memory limit saved", { server });
+    } catch (e) { notify.error("Failed to save memory limit", { description: e, server }); }
     finally { setSavingMem(false); }
   };
 
@@ -1406,8 +1385,16 @@ function AdvancedConfigTab({
   );
 }
 
+/**
+ * Launch options that describe this particular server rather than gameplay —
+ * kept when copying another server's config. (exclusivejoin especially: the
+ * whitelist files aren't copied, so copying the flag could lock everyone out.)
+ */
+const SERVER_SPECIFIC_LAUNCH_ARGS = ["exclusivejoin", "ServerIP", "MultiHome", "MULTIHOME", "UDPSocketPort"];
+
 export function ConfigTab({ server }: Props) {
   const queryClient = useQueryClient();
+  const sn = serverNotify(server);
   // Primitive deps for the loader — the server row object itself is replaced
   // on every status refresh, which must not reload (and discard) edits.
   const serverId = server.id;
@@ -1434,27 +1421,54 @@ export function ConfigTab({ server }: Props) {
     getServers().then((all) => setOtherServers(all.filter((s) => s.id !== server.id))).catch(() => {});
   }, [server.id]);
 
+  /**
+   * This server's identity as INI keys: what the editor holds, with any
+   * missing required key filled from the servers row. Passed to
+   * carryOverIdentity, which removes identity keys this lacks — so a missing
+   * key here must mean "this server has none" (e.g. no join password).
+   */
+  const ownIdentity = useCallback((gus: IniSections): IniSections => {
+    let out = gus;
+    const fill = (section: string, key: string, value: string) => {
+      if (getIni(out, section, key) === undefined) out = setIni(out, section, key, value);
+    };
+    fill("SessionSettings", "SessionName", server.name);
+    fill("ServerSettings", "ServerAdminPassword", server.admin_password);
+    fill("ServerSettings", "RCONEnabled", "True");
+    fill("ServerSettings", "RCONPort", String(server.rcon_port));
+    fill(GAME_SESSION_SECTION, "MaxPlayers", String(server.max_players));
+    if (server.server_password) fill("ServerSettings", "ServerPassword", server.server_password);
+    return out;
+  }, [server.name, server.admin_password, server.rcon_port, server.max_players, server.server_password]);
+
   // Bring another server's gameplay config into the editor. Its identity
-  // keys (name, passwords, RCON port, max players, MOTD) are NOT copied — they
-  // describe that other server, and copying them used to point this server's
-  // RCON at the wrong port. Review + Save applies it like any other edit.
+  // keys (name, passwords, RCON port, max players), MOTD, and server-specific
+  // launch options (network binding, whitelist-only mode) are NOT copied —
+  // they describe that other server. Ports aren't in the config at all (they
+  // come from the server's own record). Review + Save applies it.
   const handleCopyFromServer = async () => {
     if (!copyFromServerId || !config) return;
     try {
       const source = otherServers.find((s) => s.id === copyFromServerId);
       if (!source) return;
       const { config: src } = await loadEffectiveConfig(source);
+      const launchArgs: Record<string, string> = { ...(src.launchArgs ?? {}) };
+      const ownArgs = (config.launchArgs ?? {}) as Record<string, string>;
+      for (const key of SERVER_SPECIFIC_LAUNCH_ARGS) {
+        if (key in ownArgs) launchArgs[key] = ownArgs[key];
+        else delete launchArgs[key];
+      }
       setConfig({
-        gameUserSettings: carryOverIdentity(config.gameUserSettings, src.gameUserSettings),
+        gameUserSettings: carryOverIdentity(ownIdentity(config.gameUserSettings), src.gameUserSettings),
         gameIni: src.gameIni,
-        launchArgs: src.launchArgs,
+        launchArgs,
       });
       setIsDirty(true);
       setShowCopyFromServer(false);
       setCopyFromServerId("");
-      toast.success(`Config copied from ${source.name} — review and save to apply.`);
+      sn.success(`Config copied from ${source.name} — review and save to apply.`);
     } catch (e) {
-      toast.error(`Failed to copy config: ${e}`);
+      sn.error(`Failed to copy config: ${e}`);
     }
   };
 
@@ -1467,16 +1481,16 @@ export function ConfigTab({ server }: Props) {
     try {
       const { config: cfg, fromDisk } = await loadEffectiveConfig({ id: serverId, install_path: installPath });
       setConfig(cfg);
-      setRawGus(configToRawText(cfg.gameUserSettings));
-      setRawGame(configToRawText(cfg.gameIni));
+      setRawGus(iniToText(cfg.gameUserSettings));
+      setRawGame(iniToText(cfg.gameIni));
       setIsDirty(false);
-      if (fromDisk) toast.info("Loaded this server's existing INI files from disk.");
+      if (fromDisk) sn.info("Loaded this server's existing INI files from disk.");
     } catch (e) {
       setError(String(e));
     } finally {
       setLoading(false);
     }
-  }, [serverId, installPath]);
+  }, [serverId, installPath, sn]);
 
   useOnMount(loadFromDb);
 
@@ -1489,16 +1503,16 @@ export function ConfigTab({ server }: Props) {
     try {
       const disk = await tauriCmd.readServerConfig(server.install_path);
       setConfig((prev) => ({ ...disk, launchArgs: prev?.launchArgs ?? {} }));
-      setRawGus(configToRawText(disk.gameUserSettings));
-      setRawGame(configToRawText(disk.gameIni));
+      setRawGus(iniToText(disk.gameUserSettings));
+      setRawGame(iniToText(disk.gameIni));
       setIsDirty(true);
-      toast.success("Loaded from disk — Save to keep this version.");
+      sn.success("Loaded from disk — Save to keep this version.");
     } catch (e) {
       setError(String(e));
     } finally {
       setReadingIni(false);
     }
-  }, [server.install_path]);
+  }, [server.install_path, sn]);
 
   const handleFieldChange = (field: IniFieldDef, value: string) => {
     if (!config) return;
@@ -1522,7 +1536,7 @@ export function ConfigTab({ server }: Props) {
       if (!prev) return prev;
       return {
         ...prev,
-        gameUserSettings: carryOverIdentity(prev.gameUserSettings, mergeIniSections(prev.gameUserSettings, gus)),
+        gameUserSettings: carryOverIdentity(ownIdentity(prev.gameUserSettings), mergeIniSections(prev.gameUserSettings, gus)),
         gameIni: mergeIniSections(prev.gameIni, game),
       };
     });
@@ -1538,7 +1552,7 @@ export function ConfigTab({ server }: Props) {
       });
       if (!selected || typeof selected !== "string") return;
       const text = await readTextFile(selected);
-      const sections = rawTextToSections(text);
+      const sections = parseIniText(text);
       if (!config) return;
       // Route each section to its file individually — an imported file
       // containing sections that belong to both files (a combined export,
@@ -1555,16 +1569,16 @@ export function ConfigTab({ server }: Props) {
         }
       }
       mergeImported(gusSections, gameSections);
-      toast.success("INI file imported — review changes and save to apply.");
+      sn.success("INI file imported — review changes and save to apply.");
     } catch (e) {
-      toast.error(`Failed to import file: ${e}`);
+      sn.error(`Failed to import file: ${e}`);
     }
   };
 
   const handlePasteApply = (gus: IniSections, game: IniSections) => {
     if (!config) return;
     mergeImported(gus, game);
-    toast.success("INI text applied — review changes and save to apply.");
+    sn.success("INI text applied — review changes and save to apply.");
   };
 
   const handleQuickSetupApply = (gus: IniSections, game: IniSections, mode: "overlay" | "replace") => {
@@ -1573,7 +1587,7 @@ export function ConfigTab({ server }: Props) {
       // Preset values win key by key; every other setting is kept.
       setConfig({
         ...config,
-        gameUserSettings: mergeIniSections(config.gameUserSettings, gus),
+        gameUserSettings: carryOverIdentity(ownIdentity(config.gameUserSettings), mergeIniSections(config.gameUserSettings, gus)),
         gameIni: mergeIniSections(config.gameIni, game),
       });
     } else {
@@ -1584,12 +1598,12 @@ export function ConfigTab({ server }: Props) {
       );
       setConfig({
         ...config,
-        gameUserSettings: carryOverIdentity(config.gameUserSettings, mergeIniSections(modSections, gus)),
+        gameUserSettings: carryOverIdentity(ownIdentity(config.gameUserSettings), mergeIniSections(modSections, gus)),
         gameIni: game,
       });
     }
     setIsDirty(true);
-    toast.success(`Preset applied (${mode}). Review changes and save.`);
+    sn.success(`Preset applied (${mode}). Review changes and save.`);
   };
 
   // Identity was saved straight to disk + DB by the Identity card; mirror it
@@ -1598,7 +1612,7 @@ export function ConfigTab({ server }: Props) {
     setConfig((prev) => {
       if (!prev) return prev;
       const next = apply(prev);
-      setRawGus(configToRawText(next.gameUserSettings));
+      setRawGus(iniToText(next.gameUserSettings));
       return next;
     });
   };
@@ -1607,7 +1621,7 @@ export function ConfigTab({ server }: Props) {
   const pendingConfig = (): ServerConfigJson | null => {
     if (!config) return null;
     if (activeTab !== "raw") return config;
-    return { ...config, gameUserSettings: rawTextToSections(rawGus), gameIni: rawTextToSections(rawGame) };
+    return { ...config, gameUserSettings: parseIniText(rawGus), gameIni: parseIniText(rawGame) };
   };
 
   const [saveIssues, setSaveIssues] = useState<{ cfg: ServerConfigJson; issues: string[] } | null>(null);
@@ -1631,7 +1645,7 @@ export function ConfigTab({ server }: Props) {
     try {
       setConfig(toSave);
       const { warnings } = await saveServerConfigFull(server, toSave);
-      warnings.forEach((w) => toast.warning(w));
+      warnings.forEach((w) => sn.warning(w));
       queryClient.invalidateQueries({ queryKey: ["servers"] });
       setIsDirty(false);
       triggerSavedFlash();
@@ -1644,26 +1658,26 @@ export function ConfigTab({ server }: Props) {
 
   const switchToRaw = () => {
     if (config) {
-      setRawGus(configToRawText(config.gameUserSettings as Record<string, Record<string, string>>));
-      setRawGame(configToRawText(config.gameIni as Record<string, Record<string, string>>));
+      setRawGus(iniToText(config.gameUserSettings as Record<string, Record<string, string>>));
+      setRawGame(iniToText(config.gameIni as Record<string, Record<string, string>>));
     }
     setActiveTab("raw");
   };
 
   const handleMapChange = async (newMapId: string) => {
     if (server.status !== "stopped") {
-      toast.error("Server must be stopped to change maps");
+      sn.error("Server must be stopped to change maps", { event: "input_problem" });
       return;
     }
     try {
       const baseDir = await getAppSetting("base_dir");
       if (!baseDir) {
-        toast.error("Base directory not configured");
+        sn.error("Base directory not configured");
         return;
       }
       const newMapData = allMaps.find((m) => m.id === newMapId);
       if (!newMapData) {
-        toast.error("Map not found");
+        sn.error("Map not found");
         return;
       }
       const oldMapData = allMaps.find((m) => m.id === server.map_id);
@@ -1691,15 +1705,15 @@ export function ConfigTab({ server }: Props) {
       }
 
       queryClient.invalidateQueries({ queryKey: ["servers"] });
-      toast.success(`Map changed to ${newMapData.displayName}`);
+      sn.success(`Map changed to ${newMapData.displayName}`);
     } catch (e) {
-      toast.error(`Failed to change map: ${e}`);
+      sn.error("Failed to change map", { description: e, event: "server_action_failed" });
     }
   };
 
   const switchFromRaw = () => {
-    const gus = rawTextToSections(rawGus);
-    const game = rawTextToSections(rawGame);
+    const gus = parseIniText(rawGus);
+    const game = parseIniText(rawGame);
     if (config) setConfig({ ...config, gameUserSettings: gus, gameIni: game });
   };
 
@@ -1875,6 +1889,7 @@ export function ConfigTab({ server }: Props) {
           <ServerIdentityCard server={server} onIdentitySaved={handleIdentitySaved} />
           <ActiveEventCard server={server} />
           <MotdCard config={config} onChange={(updated) => { setConfig(updated); setIsDirty(true); }} />
+          <ServerClusterCard server={server} />
           {INI_FIELD_GROUPS.map((g, idx) => {
             const fields = g.fields.filter((f) => !isIdentityKey(f.iniSection, f.key));
             if (fields.length === 0) return null;
