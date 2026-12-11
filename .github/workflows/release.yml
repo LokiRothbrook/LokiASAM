@@ -70,47 +70,38 @@ jobs:
 
             ### What's new in ${{ github.ref_name }}
 
-            A big polish release: new server-management features, a guided tour, and a long list of fixes from a full review of the app.
+            New map: Dragontopia. Clusters get their own backups, the RCON console is safer and clearer, and saving config no longer drops lines from your INI files.
 
-            > **First launch after updating:** existing server configs are migrated automatically — settings that older versions wrote to the wrong place (join password, PvE mode, Game.ini-only settings, crossplay) are moved to where the game actually reads them. Your INI files are patched key by key; nothing else in them changes.
+            **New: Dragontopia**
+            The Dragontopia DLC map can now be picked when creating or importing a server.
 
-            **New: Hide Server Window**
-            Run servers with no console window. On Windows this uses the native no-console flag. On Linux servers run on an invisible display using Xvfb (recommended) or gamescope's headless mode — the app detects what's installed, prefers Xvfb, and can install it for you (Config → Advanced, the creation wizard, or the first-time setup). If a hidden server hits a startup error such as a failed mod download, it's closed automatically so the normal retry runs.
+            **New: Cluster backups**
+            Back up a cluster's shared data: the characters, dinos and items players have uploaded. Set hourly, daily, weekly and monthly backups on the cluster's page, each with its own number to keep, or use **Back up now**. Scheduled backups run while at least one server in the cluster is running. To restore one, stop every server in the cluster first. The current data is backed up before it's replaced, so a restore can be undone.
 
-            **New: Guided tour**
-            An interactive tour of the app (offered at the end of setup, or from the **?** in the sidebar), plus a short tour for each server tab the first time you open it. Restart them any time from Settings.
+            > Cluster backups are **off** until you turn them on, including for clusters you already have.
 
-            **New: Server Identity card** (Config tab)
-            Edit a server's name, join/admin passwords, ports and max players after creation. Changes go to both the app and the game's INI files together, with port-conflict checks and an offer to open new ports in the firewall.
+            **New: Choose a cluster from the Config tab**
+            Join, leave, switch or create a cluster from the server's own Config tab. Changes apply the next time the server starts.
 
-            **New: Clone Server, rebuilt**
-            Cloning now runs through the creation wizard: new name and ports suggested, fresh INI files with the clone's own identity, and optional copying of schedules, warning settings, auto-start, hidden window and save data.
+            **Improved: RCON console**
+            - Kick, ban and Wipe Wild Dinos now ask for confirmation first.
+            - You can send a private message to one player.
+            - The ban list and whitelist show player names when they're known, and stay in sync with the Admins & Whitelist editor.
+            - Commands the server accepts without replying now show "Accepted by the server" instead of nothing.
+            - The tribe admin and tribe founder actions are gone, because those commands don't work over RCON.
 
-            **New: Config History**
-            A snapshot is taken before every config save. Browse snapshots, see exactly which settings each would change, and restore one (the current config is snapshotted first, so a restore can be undone).
-
-            **New: Admins & Whitelist editor** (Config → Advanced)
-            Edit the admin list, exclusive-join whitelist and join-bypass list from the app, with the `-exclusivejoin` switch alongside.
-
-            **New: Save checks**
-            Before saving config you're warned about anything that would break the server or the app: RCON disabled, a blank admin password, a clashing RCON port, a setting missing its required launch flag, or exclusive join with an empty whitelist.
-
-            **New: Auto-Start in the Automation tab and wizard**, **Server Platform selector** (`-ServerPlatform=`, replacing the old non-working crossplay toggles), **Message of the Day editor**, **Memory-Limit Restart** now warns players first, and **Scheduled Restart / Memory-Limit Restart notifications**.
+            **Improved: Notifications**
+            - Messages that used to pop up and disappear are now also kept on the Notifications page, with the server's name on them.
+            - There are new categories to turn on or off per channel in Settings, such as RCON errors, failed server actions and warnings. The new categories start off for Discord and email.
+            - You're now told when a check for LokiASAM or Proton-GE updates fails, instead of it failing silently.
 
             **Fixes**
-            - Quick Setup, INI import and paste no longer wipe `[ServerSettings]` (admin password, RCON settings) — settings are merged key by key and server identity is never overwritten. Quick Setup now applies the same presets as the creation wizard.
-            - Imported servers no longer open a blank Config tab, and saving can no longer replace their real INI files.
-            - Breeding, spoiling, decomposition and other Game.ini-only sliders now actually take effect (they were written to GameUserSettings.ini). The PvE toggle now sets `ServerPVE`, and the join password is written to `[ServerSettings]`.
-            - Restart warnings chosen in the creation wizard now apply (they were silently ignored); `{time}` is the placeholder.
-            - Clusters: data no longer nests an extra `clusters/<id>` folder deep, and `-NoTransferFromFiltering` is applied automatically to every cluster member.
-            - Copying mods (wizard, clone, Mods tab) no longer brings another map's mod along — previously it could even be locked on the target.
-            - Mod reorder arrows now work, and reordering keeps your scroll position.
-            - Notifications: every toggle in Settings now works (backend events like "server online" ignored them), switching a column off no longer turns everything on, email now works for all events, and the bell shows the exact unread count.
-            - Force Stop / Force Stop All / Restart All Now are clickable immediately instead of only after navigating away.
-            - Proton-GE installs with the new `-x86_64` folder naming now complete, and update checks recognize them.
-            - Active events now load via their mod only (the obsolete `-ActiveEvent` flag is no longer passed).
-            - Server operations (backups, updates, restarts) queue behind each other instead of failing when one is already running.
-            - Theme: accent colors and theme presets now apply everywhere, and dropdowns use the app's styled menus instead of the system's.
+            - Saving config no longer drops repeated `Game.ini` lines (such as `OverridePlayerLevelEngramPoints` and `ConfigOverrideItemMaxQuantity`) or removes your comments. Only the settings you changed are rewritten.
+            - Copying another server's config no longer brings along its join password, message of the day, network address or whitelist-only mode.
+            - Scheduled broadcasts and dino wipes that can't reach the server, or have the wrong admin password, are now reported as failed instead of successful.
+            - Opening a server's Overview tab no longer shows a player list error while RCON is still connecting.
+            - The cluster page and Open Folder now point to the folder the cluster's data is really in when a custom folder is set.
+            - The in-app updater no longer fails while a new release is still being built. This applies to releases from this one on.
 
             ### Installation
 
